@@ -1,0 +1,220 @@
+<div id="dateBox" style="font-size:20px; margin-bottom:10px;"></div>
+
+<div id="scheduleToday"></div>
+<div id="scheduleTomorrow" style="margin-bottom:15px;"></div>
+
+<input type="date" id="viewDate">
+<button onclick="viewSelected()">表示</button>
+<div id="selectedSchedule" style="margin-top:10px;"></div>
+
+<h4>個別変更</h4>
+<input type="date" id="changeDate">
+<input id="changePeriod" placeholder="限">
+<input id="changeSubject" placeholder="教科">
+<button onclick="applyChange()">変更</button>
+
+<h4>一括変更</h4>
+<input id="bulkInput" style="width:320px;">
+<button onclick="applyBulk()">反映</button>
+
+<h4>特別日（範囲OK）</h4>
+<input id="specialBulk" style="width:360px;">
+<button onclick="applySpecialBulk()">反映</button>
+
+<button onclick="resetDay()">その日リセット</button>
+
+<div id="historyBox" style="margin-top:20px;"></div>
+
+<script>
+// ===== ベース =====
+const base = {
+  1:["国語B","英語B","数学α","歴史","美術","数学β"],
+  2:["保健体育","GCP","数学β","英語B","道徳","LHR","週テスト"],
+  3:["地理","数学β","物理","英語A","情報技術","歴史"],
+  4:["化学","英語A","国語A②","水/体","英語B","音楽"],
+  5:["国語A①","国語B","家庭","数学α","英語A","地学"],
+  6:["化学","国語A②","保健体育","英語A"]
+};
+
+let changes = JSON.parse(localStorage.getItem("changes")||"{}");
+let specials = JSON.parse(localStorage.getItem("specials")||"{}");
+
+// ===== 年度 =====
+function inRange(d){
+  return d>=new Date(2026,3,1) && d<=new Date(2027,2,31);
+}
+
+// ===== キー =====
+function getKey(d){
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+
+// ===== 時計 =====
+function updateDate(){
+  const n=new Date();
+  const days=["日","月","火","水","木","金","土"];
+
+  dateBox.innerHTML=
+    `${n.getFullYear()}年${n.getMonth()+1}月${n.getDate()}日（${days[n.getDay()]}） `+
+    `${String(n.getHours()).padStart(2,"0")}:${String(n.getMinutes()).padStart(2,"0")}`;
+}
+
+// ===== 表示 =====
+function format(d){
+  if(!inRange(d)) return "2026年度ではないため、表示できません";
+
+  const key=getKey(d);
+
+  if(specials[key]) return `<span style="color:red;">${specials[key]}</span>`;
+
+  const day=d.getDay();
+  if(!base[day]) return "休み";
+
+  let res=[...base[day]];
+
+  if(changes[key]){
+    changes[key].forEach(c=>res[c.period-1]=c.subject);
+  }
+
+  return res.map((s,i)=>`${i+1}限：${s}`).join("<br>");
+}
+
+// ===== 更新 =====
+function updateAll(){
+  const now=new Date();
+  const t=new Date(); t.setDate(now.getDate()+1);
+
+  scheduleToday.innerHTML="【今日】<br>"+format(now);
+  scheduleTomorrow.innerHTML="【明日】<br>"+format(t);
+
+  showHistory();
+}
+
+// ===== 指定日 =====
+function viewSelected(){
+  if(!viewDate.value) return;
+  selectedSchedule.innerHTML="【選択日】<br>"+format(new Date(viewDate.value));
+}
+
+// ===== 個別 =====
+function applyChange(){
+  if(!changeDate.value||!changePeriod.value||!changeSubject.value) return;
+
+  if(!changes[changeDate.value]) changes[changeDate.value]=[];
+  changes[changeDate.value].push({
+    period:Number(changePeriod.value),
+    subject:changeSubject.value
+  });
+
+  save();
+}
+
+// ===== 一括 =====
+function applyBulk(){
+  bulkInput.value.split(",").forEach(item=>{
+    const [date,p,s]=item.trim().split(" ");
+    const d=date.replaceAll("/","-");
+
+    if(!changes[d]) changes[d]=[];
+    changes[d].push({period:Number(p),subject:s});
+  });
+  save();
+}
+
+// ===== 特別日 =====
+function applySpecialBulk(){
+  specialBulk.value.split(",").forEach(item=>{
+    const parts=item.trim().split(" ");
+    if(parts.length<2) return;
+
+    let dp=parts[0];
+    const name=parts.slice(1).join(" ");
+
+    if(dp.includes("~")){
+      const [start,endRaw]=dp.split("~");
+      const [y,m,d]=start.split("/").map(Number);
+
+      let end=endRaw.includes("/")
+        ? new Date(...endRaw.split("/").map((v,i)=>i===1?v-1:v))
+        : new Date(y,m-1,Number(endRaw));
+
+      let cur=new Date(y,m-1,d);
+
+      while(cur<=end){
+        specials[getKey(cur)]=name;
+        cur.setDate(cur.getDate()+1);
+      }
+    }else{
+      specials[dp.replaceAll("/","-")]=name;
+    }
+  });
+  save();
+}
+
+// ===== 削除 =====
+function deleteSpecial(date){
+  delete specials[date];
+  save();
+}
+function deleteChange(date,i){
+  changes[date].splice(i,1);
+  if(changes[date].length===0) delete changes[date];
+  save();
+}
+
+// ===== リセット =====
+function resetDay(){
+  if(!changeDate.value) return;
+
+  delete changes[changeDate.value];
+  delete specials[changeDate.value];
+  save();
+}
+
+// ===== 履歴 =====
+function showHistory(){
+  let html="【履歴】<br>";
+
+  Object.keys(changes).sort().forEach(date=>{
+    html+=`<br>${date}<br>`;
+    changes[date].forEach((c,i)=>{
+      html+=`→ ${c.period}限：${c.subject}
+      <button onclick="deleteChange('${date}',${i})">削除</button><br>`;
+    });
+  });
+
+  Object.keys(specials).sort().forEach(date=>{
+    html+=`<br>${date}：<span style="color:red;">${specials[date]}</span>
+    <button onclick="deleteSpecial('${date}')">削除</button><br>`;
+  });
+
+  historyBox.innerHTML=html;
+}
+
+// ===== 保存（入力欄も保存）=====
+function save(){
+  localStorage.setItem("changes",JSON.stringify(changes));
+  localStorage.setItem("specials",JSON.stringify(specials));
+
+  localStorage.setItem("bulkInput", bulkInput.value);
+  localStorage.setItem("specialBulk", specialBulk.value);
+
+  updateAll();
+}
+
+// ===== 入力復元 =====
+function loadInputs(){
+  if(localStorage.getItem("bulkInput")){
+    bulkInput.value = localStorage.getItem("bulkInput");
+  }
+  if(localStorage.getItem("specialBulk")){
+    specialBulk.value = localStorage.getItem("specialBulk");
+  }
+}
+
+// ===== 起動 =====
+loadInputs();
+updateDate();
+setInterval(updateDate,1000);
+updateAll();
+</script>
